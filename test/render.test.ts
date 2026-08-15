@@ -30,6 +30,8 @@ function view(items: Entry[], over: Partial<ViewState> = {}): ViewState {
     loading: false,
     savedIds: new Set(),
     notice: null,
+    paneOpen: false,
+    paneScroll: 0,
     ...over,
   };
 }
@@ -89,6 +91,47 @@ test('a notice replaces the hints until it clears', () => {
   const frame = renderFrame(view(items, { notice: 'Link copied' }), NOW, 80, 24);
   assert.ok(frame[23]!.includes('Link copied'));
   assert.ok(!frame[23]!.includes('q quit'));
+});
+
+test('the pane splits the frame and shows the article text', () => {
+  const items = [{
+    ...entry('1', '2026-08-15T11:58:00Z', 'A Headline'),
+    content: '<p>First paragraph of the article.</p><p>Second one.</p>',
+  }];
+  const frame = renderFrame(view(items, { paneOpen: true }), NOW, 100, 24);
+  const joined = frame.join('\n');
+  assert.ok(frame[2]!.includes('│'), 'body rows carry the divider');
+  assert.ok(joined.includes('First paragraph of the article.'));
+  assert.ok(joined.includes('Second one.'));
+  assert.ok(joined.includes('A Headline'));
+  assert.ok(frame[23]!.includes('p close'));
+});
+
+test('the pane says so when the feed shipped no content', () => {
+  const items = [{ ...entry('1', '2026-08-15T11:58:00Z'), content: null }];
+  const frame = renderFrame(view(items, { paneOpen: true }), NOW, 100, 24);
+  assert.ok(frame.join('\n').includes('No content in the feed'));
+});
+
+test('a narrow terminal ignores the pane rather than mangling the list', () => {
+  const items = [entry('1', '2026-08-15T11:58:00Z')];
+  const frame = renderFrame(view(items, { paneOpen: true }), NOW, 60, 24);
+  assert.ok(!frame[2]!.includes('│'));
+  assert.ok(frame[23]!.includes('p pane'));
+});
+
+test('paneScroll slides the article, not the list', () => {
+  const paragraphs = Array.from({ length: 60 }, (_, i) => `<p>Paragraph ${i} with some words in it.</p>`).join('');
+  const items = [
+    { ...entry('2', '2026-08-15T11:58:00Z', 'Long Read'), content: paragraphs },
+    entry('1', '2026-08-15T11:57:00Z', 'Second Item'),
+  ];
+  const top = renderFrame(view(items, { paneOpen: true }), NOW, 100, 24);
+  const scrolled = renderFrame(view(items, { paneOpen: true, paneScroll: 30 }), NOW, 100, 24);
+  assert.ok(top.join('\n').includes('Paragraph 0 '));
+  assert.ok(!scrolled.join('\n').includes('Paragraph 0 '));
+  // The list side did not move.
+  assert.ok(scrolled.join('\n').includes('Second Item'));
 });
 
 test('lineIndexOfEntry finds the row under its heading', () => {

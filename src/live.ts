@@ -7,7 +7,7 @@ import type { Entry } from './types.ts';
 import { STREAM_PAGE, STREAM_CAP, mergeStream, newestId, statusFor } from './model.ts';
 import { startPolling, type Poller } from './poll.ts';
 import { createPacer, type Pacer } from './pace.ts';
-import { renderFrame, buildBody, lineIndexOfEntry, type ViewState } from './render.ts';
+import { renderFrame, buildBody, lineIndexOfEntry, paneLineCount, MIN_PANE_COLS, type ViewState } from './render.ts';
 import { ALT_SCREEN_ON, ALT_SCREEN_OFF, HOME, CLEAR_LINE, CLEAR_BELOW } from './ansi.ts';
 import { openUrl, copyToClipboard } from './platform.ts';
 import { saveErrorText } from './quickreads.ts';
@@ -40,6 +40,8 @@ export async function runLive(client: Client, flags: Flags): Promise<number> {
     loading: true,
     savedIds: new Set(),
     notice: null,
+    paneOpen: flags.pane,
+    paneScroll: 0,
   };
   const folderId = flags.folder ?? undefined;
 
@@ -60,9 +62,17 @@ export async function runLive(client: Client, flags: Flags): Promise<number> {
   const rows = () => process.stdout.rows ?? 24;
   const bodyHeight = () => Math.max(1, rows() - 4);
 
+  // The pane's scroll belongs to one article; a new selection starts at its top.
+  let paneSelectedId: string | undefined;
+
   function paint(): void {
     state.pendingCount = pending.length + pacer.size();
     state.status = statusFor(failures);
+    const currentId = state.selected >= 0 ? state.items[state.selected]?.id : undefined;
+    if (currentId !== paneSelectedId) {
+      paneSelectedId = currentId;
+      state.paneScroll = 0;
+    }
     const frame = renderFrame(state, new Date(), cols(), rows());
     process.stdout.write(HOME + frame.map((l) => l + CLEAR_LINE).join('\r\n') + CLEAR_BELOW);
   }
@@ -167,6 +177,16 @@ export async function runLive(client: Client, flags: Flags): Promise<number> {
       resolve(code);
     };
 
+    // Page the reading pane by nearly a screen; the one-line overlap keeps the
+    // reader oriented across the jump.
+    const scrollPane = (direction: 1 | -1) => {
+      if (!state.paneOpen || cols() < MIN_PANE_COLS) return;
+      const page = Math.max(1, bodyHeight() - 1);
+      const max = Math.max(0, paneLineCount(state, new Date(), cols()) - bodyHeight());
+      state.paneScroll = Math.min(max, Math.max(0, state.paneScroll + direction * page));
+      paint();
+    };
+
     const moveSelection = (delta: number) => {
       if (state.items.length === 0) return;
       interacted = true;
@@ -193,6 +213,16 @@ export async function runLive(client: Client, flags: Flags): Promise<number> {
       if (key === '\x1b[B' || key === 'j') return moveSelection(1);
       if (key === 'g' || key === '\x1b[H') return catchUp();
       if (key === 'r') return poller?.tickNow();
+      if (key === 'p') {
+        if (!state.paneOpen && cols() < MIN_PANE_COLS) {
+          return notice(`The pane needs ${MIN_PANE_COLS} columns; this terminal has ${cols()}.`);
+        }
+        state.paneOpen = !state.paneOpen;
+        state.paneScroll = 0;
+        return paint();
+      }
+      if (key === ' ' || key === '\x1b[6~') return scrollPane(1);
+      if (key === 'b' || key === '\x1b[5~') return scrollPane(-1);
       if (key === '\r' || key === '\n') {
         const e = selectedEntry();
         if (!e) return;

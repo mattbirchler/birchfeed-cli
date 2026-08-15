@@ -6,7 +6,12 @@ import type { Entry } from './types.ts';
 import type { StreamStatus } from './model.ts';
 import { bucketFor, freshness, pendingLabel, emptyLead, STATUS_TEXT } from './model.ts';
 import { compactTime } from './format.ts';
+import { htmlToText, wrapText } from './html.ts';
 import { bold, dim, reverse, green, yellow, red, truncate, padEnd, stringWidth } from './ansi.ts';
+
+// The narrowest terminal the reading pane makes sense in: below this the list
+// alone gets everything and the p key says why.
+export const MIN_PANE_COLS = 70;
 
 export interface ViewState {
   items: Entry[];
@@ -26,6 +31,11 @@ export interface ViewState {
   // A transient sentence (copied, saved, could not save) shown in the footer
   // until the next keypress or repaint clears it.
   notice: string | null;
+  // The reading pane: article text beside the list. Off is the stream's pure
+  // form; on is for terminals wide enough to earn it.
+  paneOpen: boolean;
+  // First visible pane line, reset whenever the selection changes.
+  paneScroll: number;
 }
 
 export interface BodyLine {
@@ -51,7 +61,9 @@ export function buildBody(state: ViewState, now: Date, cols: number): BodyLine[]
       run = bucket.key;
       const label = `─ ${bucket.label} `;
       const rule = '─'.repeat(Math.max(0, cols - stringWidth(label) - 1));
-      lines.push({ text: dim(truncate(label + rule, cols)), entryIndex: null });
+      // Padded to exactly `cols` so pane composition can butt a border
+      // against it without measuring styled text.
+      lines.push({ text: dim(padEnd(label + rule, cols)), entryIndex: null });
     }
     lines.push({ text: entryRow(state, e, i === state.selected, now, cols), entryIndex: i });
   }
@@ -103,17 +115,33 @@ export function renderFrame(state: ViewState, now: Date, cols: number, rows: num
   frame.push('');
 
   const bodyHeight = Math.max(1, rows - 4);
-  const body = buildBody(state, now, cols);
+  const paneOn = state.paneOpen && cols >= MIN_PANE_COLS;
+  const listCols = paneOn ? listWidth(cols) : cols;
+  const body = buildBody(state, now, listCols);
+
   if (body.length === 0) {
     frame.push(`  ${dim(state.loading ? 'Connecting…' : emptyLead(state.hasFeeds, state.folderScoped))}`);
-  } else {
+  } else if (!paneOn) {
     for (const line of body.slice(state.scroll, state.scroll + bodyHeight)) frame.push(line.text);
+  } else {
+    const paneCols = cols - listCols - 3;
+    const pane = buildPane(state, now, paneCols);
+    const visible = pane.slice(state.paneScroll, state.paneScroll + bodyHeight);
+    for (let i = 0; i < bodyHeight; i++) {
+      const left = body[state.scroll + i]?.text ?? ' '.repeat(listCols);
+      const right = visible[i] ?? '';
+      // The divider runs the full height even where both sides are short: a
+      // border that stops mid-screen reads as a rendering glitch.
+      frame.push(`${left} ${dim('│')} ${right}`);
+    }
   }
 
   while (frame.length < rows - 1) frame.push('');
   frame.length = rows - 1;
 
-  const hints = state.notice ?? '↑/↓ move · ↵ open · c copy · s save · g top · r refresh · q quit';
+  const hints = state.notice ?? (paneOn
+    ? '↑/↓ move · space/b read · ↵ open · c copy · s save · p close · g top · q quit'
+    : '↑/↓ move · ↵ open · c copy · s save · p pane · g top · r refresh · q quit');
   frame.push(dim(` ${truncate(hints, cols - 1)}`));
   return frame;
 }
@@ -122,4 +150,40 @@ export function renderFrame(state: ViewState, now: Date, cols: number, rows: num
 export function lineIndexOfEntry(body: BodyLine[], entryIndex: number): number {
   for (let i = 0; i < body.length; i++) if (body[i]!.entryIndex === entryIndex) return i;
   return 0;
+}
+
+// How much of the screen the list keeps when the pane is open. The list needs
+// enough for a headline; past 60 columns extra width serves the article better.
+export function listWidth(cols: number): number {
+  return Math.max(30, Math.min(60, Math.floor(cols * 0.42)));
+}
+
+/**
+ * The reading pane for the selected entry: title, source line, then the
+ * article text wrapped to the pane. Styled lines, one per row.
+ */
+export function buildPane(state: ViewState, now: Date, width: number): string[] {
+  const e = state.selected >= 0 ? state.items[state.selected] : undefined;
+  if (!e) return [dim('Nothing selected.')];
+  const title = e.title?.trim() || '(untitled)';
+  const feed = state.feedTitles.get(e.feedId);
+  const age = compactTime(e.publishedAt ? new Date(e.publishedAt) : null, now);
+  const meta = [feed, age].filter(Boolean).join(' · ');
+
+  const lines: string[] = [];
+  for (const l of wrapText(title, width)) lines.push(bold(l));
+  if (meta !== '') lines.push(dim(truncate(meta, width)));
+  lines.push('');
+  if (e.content === null || e.content.trim() === '') {
+    lines.push(dim('No content in the feed. Press Enter to open the article.'));
+  } else {
+    for (const l of wrapText(htmlToText(e.content), width)) lines.push(l);
+  }
+  return lines;
+}
+
+/** How many lines the pane has, for clamping its scroll. */
+export function paneLineCount(state: ViewState, now: Date, cols: number): number {
+  if (cols < MIN_PANE_COLS) return 0;
+  return buildPane(state, now, cols - listWidth(cols) - 3).length;
 }

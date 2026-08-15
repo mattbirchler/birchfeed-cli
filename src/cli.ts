@@ -13,6 +13,8 @@ Stream options:
   --once             Print the current stream and exit
   --json             One JSON entry per line, then exit
   --plain            One tab-separated line per article, then exit
+  --pane             Start with the reading pane open: article text beside
+                     the list (toggle any time with p)
   --folder <id>      Only articles from one folder (the id from the web
                      stream's ?folder= URL parameter)
   --server <url>     Birchfeed server (default: ${DEFAULT_SERVER})
@@ -30,13 +32,14 @@ export interface Flags {
   once: boolean;
   json: boolean;
   plain: boolean;
+  pane: boolean;
   folder: string | null;
   server: string | null;
   token: string | null;
 }
 
 export function parseArgs(argv: string[]): { command: string; flags: Flags; error: string | null } {
-  const flags: Flags = { once: false, json: false, plain: false, folder: null, server: null, token: null };
+  const flags: Flags = { once: false, json: false, plain: false, pane: false, folder: null, server: null, token: null };
   let command: string | null = null;
   let error: string | null = null;
 
@@ -48,6 +51,7 @@ export function parseArgs(argv: string[]): { command: string; flags: Flags; erro
       return value;
     };
     if (arg === '--once') flags.once = true;
+    else if (arg === '--pane') flags.pane = true;
     else if (arg === '--json') flags.json = true;
     else if (arg === '--plain') flags.plain = true;
     else if (arg === '--folder') flags.folder = takesValue('--folder');

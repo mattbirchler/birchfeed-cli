@@ -51,6 +51,8 @@ birchfeed --once       # print the current stream and exit
 birchfeed --json       # one JSON entry per line, for pipes
 birchfeed --plain      # tab-separated: insertedAt, feed, title, url
 birchfeed --folder 3   # one folder only (the id from the web stream's ?folder= URL)
+birchfeed --pane       # start with the reading pane open
+
 ```
 
 Keys in the live stream:
@@ -59,6 +61,8 @@ Keys in the live stream:
 |-----|--------|
 | `↑` / `↓` (or `k` / `j`) | Move the selection |
 | `Enter` | Open the article in your browser |
+| `p` | Toggle the reading pane (article text beside the list) |
+| `Space` / `b` | Page the reading pane down / up |
 | `c` | Copy the link |
 | `s` | Save to Quick Reads |
 | `g` | Jump to the top and let held articles in |

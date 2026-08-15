@@ -33,6 +33,8 @@ function view(items: Entry[], over: Partial<ViewState> = {}): ViewState {
     paneOpen: false,
     paneScroll: 0,
     quickReadsConnected: true,
+    freshIds: new Set(),
+    spin: 0,
     ...over,
   };
 }
@@ -65,7 +67,7 @@ test('a frame is exactly as tall as the terminal', () => {
   const items = [entry('1', '2026-08-15T11:58:00Z')];
   const frame = renderFrame(view(items), NOW, 80, 24);
   assert.equal(frame.length, 24);
-  assert.ok(frame[0]!.includes('BIRCHFEED'));
+  assert.ok(frame[0]!.includes('Birchfeed'));
   assert.ok(frame[0]!.includes('Updated just now'));
   assert.ok(frame[23]!.includes('esc quit'));
 });
@@ -144,6 +146,35 @@ test('paneScroll slides the article, not the list', () => {
   assert.ok(!scrolled.join('\n').includes('Paragraph 0 '));
   // The list side did not move.
   assert.ok(scrolled.join('\n').includes('Second Item'));
+});
+
+test('the selection wears a bar, a fresh arrival a mark, both in the margin', () => {
+  const items = [
+    entry('2', '2026-08-15T11:58:00Z', 'Selected One'),
+    entry('1', '2026-08-15T11:57:00Z', 'Fresh One'),
+  ];
+  const body = buildBody(view(items, { selected: 0, freshIds: new Set(['1']) }), NOW, 60);
+  assert.ok(body[1]!.text.startsWith('▌ '));
+  assert.ok(body[2]!.text.startsWith('● '));
+});
+
+test('connecting shows the spinner instead of the dot', () => {
+  const frame = renderFrame(view([], { loading: true, selected: -1, lastOkAt: null }), NOW, 80, 24);
+  assert.ok(frame[0]!.includes('Connecting'));
+  assert.ok(frame[0]!.includes('⠋'));
+  assert.ok(!frame[0]!.includes('●'));
+});
+
+test('a long article grows a scroll thumb; a short one stays clean', () => {
+  const paragraphs = Array.from({ length: 80 }, (_, i) => `<p>Paragraph ${i} filler words here.</p>`).join('');
+  const long = renderFrame(view([
+    { ...entry('1', '2026-08-15T11:58:00Z'), content: paragraphs },
+  ], { paneOpen: true }), NOW, 100, 24);
+  assert.ok(long.some((l) => l.includes('▐')));
+  const short = renderFrame(view([
+    { ...entry('1', '2026-08-15T11:58:00Z'), content: '<p>Brief.</p>' },
+  ], { paneOpen: true }), NOW, 100, 24);
+  assert.ok(!short.some((l) => l.includes('▐')));
 });
 
 test('lineIndexOfEntry finds the row under its heading', () => {

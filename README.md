@@ -77,6 +77,16 @@ New articles land one per second, newest on top, grouped under headings that
 say when they reached you. If you have scrolled down to read, arrivals wait
 in a pill at the top right until you press `g`, so nothing moves under you.
 
+## Design
+
+The CLI speaks Birchfeed's design language: no accent color, hierarchy from
+ink weight and hairline rules, with color reserved for meaning (the status
+dot, the gold saved seal, a new arrival's brief green mark). It uses
+truecolor where your terminal supports it, falls back to 256 colors or the
+basic palette where it does not, and honors `NO_COLOR`. Long articles in the
+reading pane get a quiet scroll thumb; while connecting or reconnecting the
+status dot becomes a spinner.
+
 ## How it stays current
 
 The stream polls the Birchfeed API every 30 seconds (a cheap count first,

@@ -3,7 +3,7 @@ import type { Entry } from './types.ts';
 import { createClient, ApiError, type Client } from './api.ts';
 import { STREAM_PAGE, bucketFor, emptyLead } from './model.ts';
 import { compactTime } from './format.ts';
-import { dim, bold } from './ansi.ts';
+import { ink2, ink3, bold } from './ansi.ts';
 
 export interface StreamContext {
   serverUrl: string;
@@ -66,7 +66,7 @@ async function runOnce(client: Client, flags: Flags): Promise<number> {
     const bucket = bucketFor(new Date(e.insertedAt), now);
     if (bucket.key !== run) {
       run = bucket.key;
-      process.stdout.write(`${dim(`─ ${bucket.label}`)}\n`);
+      process.stdout.write(`${ink3('─ ')}${ink2(bucket.label)}\n`);
     }
     process.stdout.write(`  ${formatRow(e, feedTitles, now)}\n`);
   }
@@ -78,5 +78,5 @@ export function formatRow(e: Entry, feedTitles: Map<string, string>, now: Date):
   const feed = feedTitles.get(e.feedId);
   const age = compactTime(e.publishedAt ? new Date(e.publishedAt) : null, now);
   const meta = [feed, age].filter(Boolean).join(' · ');
-  return meta === '' ? bold(title) : `${bold(title)}  ${dim(meta)}`;
+  return meta === '' ? bold(title) : `${bold(title)}  ${ink3(meta)}`;
 }

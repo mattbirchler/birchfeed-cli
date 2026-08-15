@@ -2,16 +2,26 @@
 // pending, what counts as new) already happened in model.ts and live.ts; this
 // file turns that state into lines of styled text. Kept pure — state in, lines
 // out — so the tests can assert a whole frame without a terminal.
+//
+// The visual language is Birchfeed's own: no accent colour, hierarchy carried
+// by ink weight (default ink, ink2, ink3) and hairline rules, with colour
+// reserved for meaning — the status dot, the star-gold seal, a fresh arrival's
+// brief green mark.
 import type { Entry } from './types.ts';
 import type { StreamStatus } from './model.ts';
 import { bucketFor, freshness, pendingLabel, emptyLead, STATUS_TEXT } from './model.ts';
 import { compactTime } from './format.ts';
 import { htmlToText, wrapText } from './html.ts';
-import { bold, dim, reverse, green, yellow, red, truncate, padEnd, stringWidth } from './ansi.ts';
+import { bold, ink2, ink3, ok, warn, err, star, truncate, padEnd, stringWidth } from './ansi.ts';
 
 // The narrowest terminal the reading pane makes sense in: below this the list
 // alone gets everything and the p key says why.
 export const MIN_PANE_COLS = 70;
+
+// While something is in motion (connecting, reconnecting) the status dot gives
+// way to a spinner. The frame index comes from the controller so this stays a
+// pure function of state.
+const SPINNER = ['⠋', '⠙', '⠹', '⠸', '⠼', '⠴', '⠦', '⠧', '⠇', '⠏'];
 
 export interface ViewState {
   items: Entry[];
@@ -40,6 +50,12 @@ export interface ViewState {
   // at startup. Null means the check has not answered (or failed), in which
   // case the save key stays visible and the server has the final word.
   quickReadsConnected: boolean | null;
+  // Entries that just landed, still wearing their arrival mark. The
+  // controller retires ids after a few seconds.
+  freshIds: Set<string>;
+  // Spinner frame counter, advanced by the controller only while something is
+  // actually in motion.
+  spin: number;
 }
 
 export interface BodyLine {
@@ -49,9 +65,9 @@ export interface BodyLine {
 }
 
 const DOT_COLOR: Record<StreamStatus, (s: string) => string> = {
-  live: green,
-  reconnecting: yellow,
-  offline: red,
+  live: ok,
+  reconnecting: warn,
+  offline: err,
 };
 
 /** The flattened body: bucket headings interleaved with entry rows, unstyled widths respected. */
@@ -63,11 +79,12 @@ export function buildBody(state: ViewState, now: Date, cols: number): BodyLine[]
     const bucket = bucketFor(new Date(e.insertedAt), now);
     if (bucket.key !== run) {
       run = bucket.key;
-      const label = `─ ${bucket.label} `;
-      const rule = '─'.repeat(Math.max(0, cols - stringWidth(label) - 1));
-      // Padded to exactly `cols` so pane composition can butt a border
-      // against it without measuring styled text.
-      lines.push({ text: dim(padEnd(label + rule, cols)), entryIndex: null });
+      // The label sits a shade above its rule, the way the web reader's
+      // section titles sit above their hairlines.
+      const lead = '─ ';
+      const rule = ' ' + '─'.repeat(Math.max(0, cols - stringWidth(lead) - stringWidth(bucket.label) - 2));
+      const pad = ' '.repeat(Math.max(0, cols - stringWidth(lead + bucket.label + rule)));
+      lines.push({ text: `${ink3(lead)}${ink2(bucket.label)}${ink3(rule)}${pad}`, entryIndex: null });
     }
     lines.push({ text: entryRow(state, e, i === state.selected, now, cols), entryIndex: i });
   }
@@ -78,41 +95,52 @@ function entryRow(state: ViewState, e: Entry, selected: boolean, now: Date, cols
   const title = e.title?.trim() || '(untitled)';
   const feed = state.feedTitles.get(e.feedId) ?? '';
   const age = compactTime(e.publishedAt ? new Date(e.publishedAt) : null, now);
-  const seal = state.savedIds.has(e.id) ? '✓ ' : '';
+  const sealed = state.savedIds.has(e.id);
+  const fresh = state.freshIds.has(e.id);
+  const seal = sealed ? '✓ ' : '';
   const meta = [feed, age].filter(Boolean).join(' · ');
 
-  // The meta keeps its place on the right edge when there is room; a narrow
-  // terminal gives the title everything and lets the meta go.
-  const left = `  ${seal}${title}`;
-  const gap = cols - stringWidth(left) - stringWidth(meta) - 2;
-  const plain = gap >= 2 && meta !== ''
-    ? `${left}${' '.repeat(gap)}${meta}  `
-    : padEnd(left, cols);
+  // Two columns of margin carry the row's state: a bar for the selection, a
+  // green mark for an arrival still settling, plain space otherwise.
+  const markPlain = selected ? '▌ ' : fresh ? '● ' : '  ';
+  const mark = selected ? bold('▌ ') : fresh ? ok('● ') : '  ';
 
-  if (selected) return reverse(padEnd(plain, cols));
+  // The meta keeps its place on the right edge when there is room; a narrow
+  // terminal gives the title everything and lets the meta go. Widths are
+  // measured on plain strings, then the pieces are styled, so escape codes
+  // never count as columns.
+  const leftPlain = `${markPlain}${seal}${title}`;
+  const gap = cols - stringWidth(leftPlain) - stringWidth(meta) - 2;
+
+  const styledSeal = sealed ? star('✓ ') : '';
+  const styledTitle = bold(truncate(title, Math.max(0, cols - stringWidth(markPlain) - stringWidth(seal))));
+
   if (gap >= 2 && meta !== '') {
-    // Styled after layout: widths are measured on the plain string, then the
-    // pieces are colored, so escape codes never count as columns.
-    return `${bold(truncate(left, cols))}${' '.repeat(Math.max(0, gap))}${dim(meta)}  `;
+    return `${mark}${styledSeal}${styledTitle}${' '.repeat(gap)}${ink3(meta)}  `;
   }
-  return bold(padEnd(plain, cols));
+  const padding = ' '.repeat(Math.max(0, cols - stringWidth(truncate(leftPlain, cols))));
+  return `${mark}${styledSeal}${bold(truncate(title, Math.max(0, cols - 2 - stringWidth(seal))))}${padding}`;
 }
 
 /** The whole frame: header, visible body slice, footer. Exactly `rows` lines. */
 export function renderFrame(state: ViewState, now: Date, cols: number, rows: number): string[] {
   const frame: string[] = [];
 
-  // Header: name on the left, the stream's own vital signs on the right.
-  // Widths are measured on the plain strings before any color is applied, so
-  // escape codes never count as columns.
-  const leftPlain = state.folderScoped ? ' BIRCHFEED · folder' : ' BIRCHFEED';
+  // Header: the wordmark on the left, the stream's vital signs on the right.
+  const scope = state.folderScoped ? ' · folder' : '';
+  const leftPlain = ` Birchfeed${scope}`;
   const pendingPlain = state.pendingCount > 0 ? `▲ ${pendingLabel(state.pendingCount)} · g to view · ` : '';
-  const vitalsPlain = state.status === 'live' ? freshness(state.lastOkAt, now) : STATUS_TEXT[state.status];
-  const rightPlain = `${pendingPlain}● ${vitalsPlain} `;
+  const busy = state.loading || state.status === 'reconnecting';
+  const dotPlain = busy ? SPINNER[state.spin % SPINNER.length]! : '●';
+  const vitalsPlain = state.loading
+    ? 'Connecting'
+    : state.status === 'live' ? freshness(state.lastOkAt, now) : STATUS_TEXT[state.status];
+  const rightPlain = `${pendingPlain}${dotPlain} ${vitalsPlain} `;
   const headerGap = cols - stringWidth(leftPlain) - stringWidth(rightPlain);
   if (headerGap >= 1) {
-    const right = `${pendingPlain === '' ? '' : bold(pendingPlain)}${DOT_COLOR[state.status]('●')} ${dim(vitalsPlain)} `;
-    frame.push(`${bold(leftPlain)}${' '.repeat(headerGap)}${right}`);
+    const dot = busy ? warn(dotPlain) : DOT_COLOR[state.status](dotPlain);
+    const right = `${pendingPlain === '' ? '' : bold(pendingPlain)}${dot} ${ink3(vitalsPlain)} `;
+    frame.push(`${bold(' Birchfeed')}${ink2(scope)}${' '.repeat(headerGap)}${right}`);
   } else {
     frame.push(bold(truncate(leftPlain, cols)));
   }
@@ -124,19 +152,25 @@ export function renderFrame(state: ViewState, now: Date, cols: number, rows: num
   const body = buildBody(state, now, listCols);
 
   if (body.length === 0) {
-    frame.push(`  ${dim(state.loading ? 'Connecting…' : emptyLead(state.hasFeeds, state.folderScoped))}`);
+    const spinner = state.loading ? `${warn(SPINNER[state.spin % SPINNER.length]!)} ` : '';
+    frame.push(`  ${spinner}${ink3(state.loading ? 'Connecting…' : emptyLead(state.hasFeeds, state.folderScoped))}`);
   } else if (!paneOn) {
     for (const line of body.slice(state.scroll, state.scroll + bodyHeight)) frame.push(line.text);
   } else {
-    const paneCols = cols - listCols - 3;
+    // Two columns on the far right are the scroll gutter: empty when the
+    // article fits, a quiet thumb when it does not.
+    const paneCols = cols - listCols - 3 - 2;
     const pane = buildPane(state, now, paneCols);
     const visible = pane.slice(state.paneScroll, state.paneScroll + bodyHeight);
+    const thumb = paneThumb(pane.length, state.paneScroll, bodyHeight);
     for (let i = 0; i < bodyHeight; i++) {
       const left = body[state.scroll + i]?.text ?? ' '.repeat(listCols);
-      const right = visible[i] ?? '';
+      const line = visible[i];
+      const rightPad = ' '.repeat(Math.max(0, paneCols - (line?.width ?? 0)));
+      const gutter = thumb !== null && i >= thumb.from && i < thumb.to ? ink3('▐') : ' ';
       // The divider runs the full height even where both sides are short: a
       // border that stops mid-screen reads as a rendering glitch.
-      frame.push(`${left} ${dim('│')} ${right}`);
+      frame.push(`${left} ${ink3('│')} ${line?.text ?? ''}${rightPad} ${gutter}`);
     }
   }
 
@@ -146,11 +180,24 @@ export function renderFrame(state: ViewState, now: Date, cols: number, rows: num
   // The save hint only earns its spot when saving can actually work; the key
   // itself still answers when pressed, the way the web stream's q does.
   const save = state.quickReadsConnected === false ? '' : 'q save · ';
-  const hints = state.notice ?? (paneOn
+  const hints = paneOn
     ? `↑/↓ move · space/b read · ↵ open · ${save}c copy · p close · g top · esc quit`
-    : `↑/↓ move · ↵ open · ${save}c copy · p pane · g top · r refresh · esc quit`);
-  frame.push(dim(` ${truncate(hints, cols - 1)}`));
+    : `↑/↓ move · ↵ open · ${save}c copy · p pane · g top · r refresh · esc quit`;
+  // A notice speaks in full ink; the hints keep to the margin of attention.
+  frame.push(state.notice !== null
+    ? ` ${truncate(state.notice, cols - 1)}`
+    : ink3(` ${truncate(hints, cols - 1)}`));
   return frame;
+}
+
+// Where the pane's scroll thumb sits, in visible-row coordinates, or null when
+// everything fits and a scrollbar would just be furniture.
+function paneThumb(total: number, scroll: number, height: number): { from: number; to: number } | null {
+  if (total <= height) return null;
+  const size = Math.max(1, Math.round((height * height) / total));
+  const maxScroll = total - height;
+  const from = Math.round((scroll / maxScroll) * (height - size));
+  return { from, to: from + size };
 }
 
 /** Where an entry sits in the body, for keeping the selection on screen. */
@@ -165,26 +212,36 @@ export function listWidth(cols: number): number {
   return Math.max(30, Math.min(60, Math.floor(cols * 0.42)));
 }
 
+export interface PaneLine {
+  text: string;
+  // The unstyled width, so composition can pad without measuring escapes.
+  width: number;
+}
+
 /**
  * The reading pane for the selected entry: title, source line, then the
- * article text wrapped to the pane. Styled lines, one per row.
+ * article text wrapped to the pane.
  */
-export function buildPane(state: ViewState, now: Date, width: number): string[] {
+export function buildPane(state: ViewState, now: Date, width: number): PaneLine[] {
   const e = state.selected >= 0 ? state.items[state.selected] : undefined;
-  if (!e) return [dim('Nothing selected.')];
+  if (!e) return [{ text: ink3('Nothing selected.'), width: 17 }];
   const title = e.title?.trim() || '(untitled)';
   const feed = state.feedTitles.get(e.feedId);
   const age = compactTime(e.publishedAt ? new Date(e.publishedAt) : null, now);
   const meta = [feed, age].filter(Boolean).join(' · ');
 
-  const lines: string[] = [];
-  for (const l of wrapText(title, width)) lines.push(bold(l));
-  if (meta !== '') lines.push(dim(truncate(meta, width)));
-  lines.push('');
+  const lines: PaneLine[] = [];
+  for (const l of wrapText(title, width)) lines.push({ text: bold(l), width: stringWidth(l) });
+  if (meta !== '') {
+    const cut = truncate(meta, width);
+    lines.push({ text: ink3(cut), width: stringWidth(cut) });
+  }
+  lines.push({ text: '', width: 0 });
   if (e.content === null || e.content.trim() === '') {
-    lines.push(dim('No content in the feed. Press Enter to open the article.'));
+    const note = 'No content in the feed. Press Enter to open the article.';
+    for (const l of wrapText(note, width)) lines.push({ text: ink3(l), width: stringWidth(l) });
   } else {
-    for (const l of wrapText(htmlToText(e.content), width)) lines.push(l);
+    for (const l of wrapText(htmlToText(e.content), width)) lines.push({ text: l, width: stringWidth(l) });
   }
   return lines;
 }
@@ -192,5 +249,5 @@ export function buildPane(state: ViewState, now: Date, width: number): string[] 
 /** How many lines the pane has, for clamping its scroll. */
 export function paneLineCount(state: ViewState, now: Date, cols: number): number {
   if (cols < MIN_PANE_COLS) return 0;
-  return buildPane(state, now, cols - listWidth(cols) - 3).length;
+  return buildPane(state, now, cols - listWidth(cols) - 3 - 2).length;
 }

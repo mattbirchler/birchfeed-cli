@@ -4,15 +4,63 @@
 export const useColor = (): boolean =>
   process.stdout.isTTY === true && process.env['NO_COLOR'] === undefined;
 
+// Birchfeed's design system has no accent colour, on purpose: hierarchy is
+// carried by ink weight and rules, and colour only ever means something
+// (a star, a confirmation, a warning, an error). The CLI keeps that contract.
+// Primary ink is the terminal's own default foreground so the user's theme
+// stays in charge; the two secondary inks and the four semantic colours come
+// from the product palette, as truecolor where the terminal speaks it and as
+// the nearest xterm-256 index where it does not.
+type Depth = 'truecolor' | '256' | 'basic';
+
+function colorDepth(): Depth {
+  const ct = process.env['COLORTERM'] ?? '';
+  if (ct.includes('truecolor') || ct.includes('24bit')) return 'truecolor';
+  if ((process.env['TERM'] ?? '').includes('256color')) return '256';
+  return 'basic';
+}
+
+interface Ink {
+  rgb: [number, number, number];
+  xterm: number;
+  // What to fall back to when the terminal has only the basic eight.
+  basic: string | null;
+}
+
+const fg = (ink: Ink) => (s: string): string => {
+  if (!useColor()) return s;
+  const depth = colorDepth();
+  if (depth === 'truecolor') {
+    const [r, g, b] = ink.rgb;
+    return `\x1b[38;2;${r};${g};${b}m${s}\x1b[39m`;
+  }
+  if (depth === '256') return `\x1b[38;5;${ink.xterm}m${s}\x1b[39m`;
+  return ink.basic === null ? `\x1b[2m${s}\x1b[22m` : `\x1b[${ink.basic}m${s}\x1b[39m`;
+};
+
 const wrap = (code: string, reset: string) => (s: string): string =>
   useColor() ? `\x1b[${code}m${s}\x1b[${reset}m` : s;
 
 export const bold = wrap('1', '22');
 export const dim = wrap('2', '22');
 export const reverse = wrap('7', '27');
-export const green = wrap('32', '39');
-export const yellow = wrap('33', '39');
-export const red = wrap('31', '39');
+
+// The ink ramp: --fg-2 and --fg-3 from the product palette, mid grays chosen
+// to read on light and dark terminal themes alike.
+export const ink2 = fg({ rgb: [159, 162, 171], xterm: 247, basic: null });
+export const ink3 = fg({ rgb: [110, 113, 122], xterm: 243, basic: null });
+
+// The semantic colours (--ok, --warn, --error, --star), the only real colour
+// on screen, each carrying one meaning.
+export const ok = fg({ rgb: [91, 208, 126], xterm: 78, basic: '32' });
+export const warn = fg({ rgb: [224, 165, 66], xterm: 214, basic: '33' });
+export const err = fg({ rgb: [255, 122, 114], xterm: 210, basic: '31' });
+export const star = fg({ rgb: [227, 179, 65], xterm: 179, basic: '33' });
+
+// Kept as aliases so the status dot reads semantically at the call site.
+export const green = ok;
+export const yellow = warn;
+export const red = err;
 
 export const ALT_SCREEN_ON = '\x1b[?1049h\x1b[?25l';
 export const ALT_SCREEN_OFF = '\x1b[?25h\x1b[?1049l';

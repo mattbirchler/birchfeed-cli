@@ -21,6 +21,11 @@ const POLL_MS = 30_000;
 const RETICK_MS = 15_000;
 // How long a footer notice (copied, saved, failed) stays before the hints return.
 const NOTICE_MS = 4_000;
+// How long a new arrival wears its green mark before settling into the list.
+const FRESH_MS = 4_000;
+// Spinner cadence while connecting or reconnecting. Runs only then; a live
+// stream repaints on its own slower clock.
+const SPIN_MS = 120;
 
 export async function runLive(client: Client, flags: Flags): Promise<number> {
   if (!process.stdout.isTTY || !process.stdin.isTTY) {
@@ -44,6 +49,8 @@ export async function runLive(client: Client, flags: Flags): Promise<number> {
     paneOpen: flags.pane,
     paneScroll: 0,
     quickReadsConnected: null,
+    freshIds: new Set(),
+    spin: 0,
   };
   const folderId = flags.folder ?? undefined;
 
@@ -69,6 +76,7 @@ export async function runLive(client: Client, flags: Flags): Promise<number> {
 
   // The pane's scroll belongs to one article; a new selection starts at its top.
   let paneSelectedId: string | undefined;
+  let spinTimer: NodeJS.Timeout | null = null;
 
   function paint(): void {
     state.pendingCount = pending.length + pacer.size();
@@ -80,6 +88,28 @@ export async function runLive(client: Client, flags: Flags): Promise<number> {
     }
     const frame = renderFrame(state, new Date(), cols(), rows());
     process.stdout.write(HOME + frame.map((l) => l + CLEAR_LINE).join('\r\n') + CLEAR_BELOW);
+    ensureSpinner();
+  }
+
+  // The spinner exists only while something is genuinely in motion; a live
+  // stream must not burn a repaint every 120ms for a static dot.
+  function ensureSpinner(): void {
+    const busy = state.loading || state.status === 'reconnecting';
+    if (busy && spinTimer === null) {
+      spinTimer = setInterval(() => { state.spin += 1; paint(); }, SPIN_MS);
+    } else if (!busy && spinTimer !== null) {
+      clearInterval(spinTimer);
+      spinTimer = null;
+    }
+  }
+
+  // A new arrival wears its mark for a few seconds, then settles. The timer is
+  // unref'd so a quit never waits on a cooling row.
+  function markFresh(id: string): void {
+    state.freshIds.add(id);
+    setTimeout(() => {
+      if (state.freshIds.delete(id)) paint();
+    }, FRESH_MS).unref();
   }
 
   function notice(text: string): void {
@@ -105,6 +135,7 @@ export async function runLive(client: Client, flags: Flags): Promise<number> {
       if (interacted && state.selected >= 0) state.selected += 1; // stay on the same article
       else state.selected = 0;
       if (state.selected >= state.items.length) state.selected = state.items.length - 1;
+      markFresh(e.id);
       paint();
     },
     ready: () => state.scroll === 0,
@@ -179,10 +210,13 @@ export async function runLive(client: Client, flags: Flags): Promise<number> {
       poller?.stop();
       if (reticker !== null) clearInterval(reticker);
       if (noticeTimer !== null) clearTimeout(noticeTimer);
+      if (spinTimer !== null) clearInterval(spinTimer);
       pacer.drain();
       process.stdin.off('data', onKey);
       process.stdin.setRawMode(false);
       process.stdin.pause();
+      // Hand the tab title back before leaving the alt screen.
+      process.stdout.write('\x1b]0;\x07');
       process.stdout.write(ALT_SCREEN_OFF);
       resolve(code);
     };
@@ -286,6 +320,8 @@ export async function runLive(client: Client, flags: Flags): Promise<number> {
     };
 
     process.stdout.write(ALT_SCREEN_ON);
+    // Name the tab while the stream owns it.
+    process.stdout.write('\x1b]0;birchfeed\x07');
     process.stdin.setRawMode(true);
     process.stdin.resume();
     process.stdin.on('data', onKey);

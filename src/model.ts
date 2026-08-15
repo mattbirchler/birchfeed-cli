@@ -81,6 +81,11 @@ export function statusFor(consecutiveFailures: number): StreamStatus {
   return consecutiveFailures >= 3 ? 'offline' : 'reconnecting';
 }
 
+export const STATUS_TEXT: Record<Exclude<StreamStatus, 'live'>, string> = {
+  reconnecting: 'Reconnecting',
+  offline: 'Offline',
+};
+
 // The heading above each run of articles that landed in roughly the same
 // stretch of time, so a glance says what has happened in the last quarter hour
 // without reading a single timestamp.

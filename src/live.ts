@@ -1,7 +1,210 @@
+// The live stream: wiring between the poller, the pacer, the model, and the
+// terminal. Decisions live in model.ts/pace.ts/poll.ts; this file owns the
+// screen, the keyboard, and the state they share.
 import type { Flags } from './cli.ts';
 import type { Client } from './api.ts';
+import type { Entry } from './types.ts';
+import { STREAM_PAGE, STREAM_CAP, mergeStream, newestId, statusFor } from './model.ts';
+import { startPolling, type Poller } from './poll.ts';
+import { createPacer, type Pacer } from './pace.ts';
+import { renderFrame, buildBody, lineIndexOfEntry, type ViewState } from './render.ts';
+import { ALT_SCREEN_ON, ALT_SCREEN_OFF, HOME, CLEAR_LINE, CLEAR_BELOW } from './ansi.ts';
 
-export async function runLive(_client: Client, _flags: Flags): Promise<number> {
-  process.stderr.write('The live stream lands in the next milestone. Try `birchfeed --once` for now.\n');
-  return 1;
+// Faster than the web reader's 90s, because this view exists to feel current.
+// The feeds themselves are fetched on the server's own cadence, so this is the
+// ceiling on freshness rather than the floor.
+const POLL_MS = 30_000;
+// How often the header's "Updated 2m ago" and the bucket headings are redrawn.
+const RETICK_MS = 15_000;
+// How long a footer notice (copied, saved, failed) stays before the hints return.
+const NOTICE_MS = 4_000;
+
+export async function runLive(client: Client, flags: Flags): Promise<number> {
+  if (!process.stdout.isTTY || !process.stdin.isTTY) {
+    process.stderr.write('The live stream needs a terminal. Use --once, --json, or --plain in a pipe.\n');
+    return 2;
+  }
+
+  const state: ViewState = {
+    items: [],
+    feedTitles: new Map(),
+    selected: -1,
+    scroll: 0,
+    pendingCount: 0,
+    status: 'live',
+    lastOkAt: null,
+    folderScoped: flags.folder !== null,
+    hasFeeds: true,
+    loading: true,
+    savedIds: new Set(),
+    notice: null,
+  };
+  const folderId = flags.folder ?? undefined;
+
+  // Arrivals held back while the reader is scrolled away from the top,
+  // oldest first (the order the pacer hands them back in).
+  let pending: Entry[] = [];
+  // The highest id ever fetched, queued or shown. The poll asks "anything
+  // above this?", so it must count entries still sitting in the pacer or in
+  // `pending`, not just what is on screen.
+  let knownNewest: string | null = null;
+  let failures = 0;
+  // Until the first navigation key, the selection follows the newest article,
+  // which is what someone who is only watching wants highlighted.
+  let interacted = false;
+  let noticeTimer: NodeJS.Timeout | null = null;
+
+  const cols = () => process.stdout.columns ?? 80;
+  const rows = () => process.stdout.rows ?? 24;
+  const bodyHeight = () => Math.max(1, rows() - 4);
+
+  function paint(): void {
+    state.pendingCount = pending.length + pacer.size();
+    state.status = statusFor(failures);
+    const frame = renderFrame(state, new Date(), cols(), rows());
+    process.stdout.write(HOME + frame.map((l) => l + CLEAR_LINE).join('\r\n') + CLEAR_BELOW);
+  }
+
+  function notice(text: string): void {
+    state.notice = text;
+    if (noticeTimer !== null) clearTimeout(noticeTimer);
+    noticeTimer = setTimeout(() => { state.notice = null; paint(); }, NOTICE_MS);
+    paint();
+  }
+
+  // Keep the selected entry inside the visible body. Scrolling is in body-line
+  // units (headings included), which is also what "at the top" means.
+  function scrollToSelection(): void {
+    const body = buildBody(state, new Date(), cols());
+    const line = lineIndexOfEntry(body, state.selected);
+    if (line < state.scroll) state.scroll = line;
+    else if (line >= state.scroll + bodyHeight()) state.scroll = line - bodyHeight() + 1;
+    if (state.scroll <= 1) state.scroll = 0; // the first heading rides along with the top row
+  }
+
+  const pacer: Pacer = createPacer<NodeJS.Timeout>({
+    release(e) {
+      state.items = [e, ...state.items].slice(0, STREAM_CAP);
+      if (interacted && state.selected >= 0) state.selected += 1; // stay on the same article
+      else state.selected = 0;
+      if (state.selected >= state.items.length) state.selected = state.items.length - 1;
+      paint();
+    },
+    ready: () => state.scroll === 0,
+    hold(remaining) {
+      pending.push(...remaining);
+      paint();
+    },
+    setTimer: (fn, ms) => setTimeout(fn, ms),
+    clearTimer: (t) => clearTimeout(t),
+  });
+
+  // Fold a batch in directly, bypassing the pacer: the initial page, a gap
+  // rebuild, and the catch-up key all land as one repaint.
+  function adopt(items: Entry[]): void {
+    const selectedId = interacted && state.selected >= 0 ? state.items[state.selected]?.id : undefined;
+    state.items = items;
+    const idx = selectedId === undefined ? -1 : items.findIndex((e) => e.id === selectedId);
+    state.selected = idx >= 0 ? idx : (items.length > 0 ? 0 : -1);
+    paint();
+  }
+
+  async function tick(): Promise<void> {
+    try {
+      if (knownNewest === null) {
+        const [health, page] = await Promise.all([
+          client.feedHealth(),
+          client.entries({ limit: STREAM_PAGE, folderId }),
+        ]);
+        state.feedTitles = new Map(health.map((f) => [f.feedId, f.title]));
+        state.hasFeeds = health.length > 0;
+        knownNewest = newestId(page.items);
+        state.loading = false;
+        adopt(page.items);
+      } else {
+        const count = await client.newCount(knownNewest, folderId);
+        if (count > 0) {
+          const page = await client.entries({ limit: STREAM_PAGE, after: knownNewest, folderId });
+          const top = newestId(page.items);
+          if (top !== null && (knownNewest === null || BigInt(top) > BigInt(knownNewest))) knownNewest = top;
+          const result = mergeStream(state.items, page.items);
+          if (result.rebuilt) {
+            // The list was replaced around a gap; whatever the pacer or the
+            // pill was holding belongs to the world before the gap.
+            pacer.drain();
+            pending = [];
+            adopt(result.items);
+          } else {
+            pacer.enqueue(result.added);
+          }
+        }
+      }
+      failures = 0;
+      state.lastOkAt = new Date();
+      paint();
+    } catch (err) {
+      failures += 1;
+      paint();
+      throw err; // the poller reads a rejection as "back off"
+    }
+  }
+
+  return new Promise<number>((resolve) => {
+    let poller: Poller | null = null;
+    let reticker: NodeJS.Timeout | null = null;
+
+    const teardown = (code: number) => {
+      poller?.stop();
+      if (reticker !== null) clearInterval(reticker);
+      if (noticeTimer !== null) clearTimeout(noticeTimer);
+      pacer.drain();
+      process.stdin.off('data', onKey);
+      process.stdin.setRawMode(false);
+      process.stdin.pause();
+      process.stdout.write(ALT_SCREEN_OFF);
+      resolve(code);
+    };
+
+    const moveSelection = (delta: number) => {
+      if (state.items.length === 0) return;
+      interacted = true;
+      state.selected = Math.min(state.items.length - 1, Math.max(0, state.selected + delta));
+      scrollToSelection();
+      paint();
+    };
+
+    const catchUp = () => {
+      interacted = false;
+      state.scroll = 0;
+      const held = [...pending, ...pacer.drain()];
+      pending = [];
+      if (held.length > 0) adopt(mergeStream(state.items, held).items);
+      else { state.selected = state.items.length > 0 ? 0 : -1; paint(); }
+    };
+
+    const onKey = (chunk: Buffer) => {
+      const key = chunk.toString('utf8');
+      if (key === '\x03' || key === 'q') return teardown(0);
+      if (key === '\x1b[A' || key === 'k') return moveSelection(-1);
+      if (key === '\x1b[B' || key === 'j') return moveSelection(1);
+      if (key === 'g' || key === '\x1b[H') return catchUp();
+      if (key === 'r') return poller?.tickNow();
+      handleActionKey(key);
+    };
+
+    // Enter/copy/save land in later milestones; recognized here so the switch
+    // has one home once they do.
+    const handleActionKey = (_key: string) => {};
+
+    process.stdout.write(ALT_SCREEN_ON);
+    process.stdin.setRawMode(true);
+    process.stdin.resume();
+    process.stdin.on('data', onKey);
+    process.stdout.on('resize', () => { scrollToSelection(); paint(); });
+
+    paint();
+    poller = startPolling({ intervalMs: POLL_MS, onTick: tick });
+    poller.tickNow();
+    reticker = setInterval(paint, RETICK_MS);
+  });
 }

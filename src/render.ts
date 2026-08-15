@@ -12,7 +12,7 @@ import type { StreamStatus } from './model.ts';
 import { bucketFor, freshness, pendingLabel, emptyLead, STATUS_TEXT } from './model.ts';
 import { compactTime } from './format.ts';
 import { htmlToText, wrapText } from './html.ts';
-import { bold, ink2, ink3, ok, warn, err, star, truncate, padEnd, stringWidth } from './ansi.ts';
+import { bold, reverse, ink2, ink3, ok, warn, err, star, truncate, padEnd, stringWidth } from './ansi.ts';
 
 // The narrowest terminal the reading pane makes sense in: below this the list
 // alone gets everything and the p key says why.
@@ -100,10 +100,11 @@ function entryRow(state: ViewState, e: Entry, selected: boolean, now: Date, cols
   const seal = sealed ? '✓ ' : '';
   const meta = [feed, age].filter(Boolean).join(' · ');
 
-  // Two columns of margin carry the row's state: a bar for the selection, a
-  // green mark for an arrival still settling, plain space otherwise.
-  const markPlain = selected ? '▌ ' : fresh ? '● ' : '  ';
-  const mark = selected ? bold('▌ ') : fresh ? ok('● ') : '  ';
+  // Two columns of margin carry the row's state: a green mark for an arrival
+  // still settling, plain space otherwise. The selection is the whole row
+  // inverted; a margin bar alone proved too easy to lose.
+  const markPlain = fresh && !selected ? '● ' : '  ';
+  const mark = fresh && !selected ? ok('● ') : '  ';
 
   // The meta keeps its place on the right edge when there is room; a narrow
   // terminal gives the title everything and lets the meta go. Widths are
@@ -111,6 +112,13 @@ function entryRow(state: ViewState, e: Entry, selected: boolean, now: Date, cols
   // never count as columns.
   const leftPlain = `${markPlain}${seal}${title}`;
   const gap = cols - stringWidth(leftPlain) - stringWidth(meta) - 2;
+
+  if (selected) {
+    const plain = gap >= 2 && meta !== ''
+      ? `${leftPlain}${' '.repeat(gap)}${meta}  `
+      : padEnd(leftPlain, cols);
+    return reverse(padEnd(plain, cols));
+  }
 
   const styledSeal = sealed ? star('✓ ') : '';
   const styledTitle = bold(truncate(title, Math.max(0, cols - stringWidth(markPlain) - stringWidth(seal))));

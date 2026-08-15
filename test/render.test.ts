@@ -148,13 +148,16 @@ test('paneScroll slides the article, not the list', () => {
   assert.ok(scrolled.join('\n').includes('Second Item'));
 });
 
-test('the selection wears a bar, a fresh arrival a mark, both in the margin', () => {
+test('a fresh arrival wears its mark; the selected row is full width for inversion', () => {
   const items = [
     entry('2', '2026-08-15T11:58:00Z', 'Selected One'),
     entry('1', '2026-08-15T11:57:00Z', 'Fresh One'),
   ];
   const body = buildBody(view(items, { selected: 0, freshIds: new Set(['1']) }), NOW, 60);
-  assert.ok(body[1]!.text.startsWith('▌ '));
+  // The selected row spans the whole width so reverse video reads as a bar
+  // of highlight, not a ragged patch (NO_COLOR strips the escape itself).
+  assert.equal(body[1]!.text.length, 60);
+  assert.ok(body[1]!.text.includes('Selected One'));
   assert.ok(body[2]!.text.startsWith('● '));
 });
 

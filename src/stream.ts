@@ -66,7 +66,7 @@ async function runOnce(client: Client, flags: Flags): Promise<number> {
     const bucket = bucketFor(new Date(e.insertedAt), now);
     if (bucket.key !== run) {
       run = bucket.key;
-      process.stdout.write(`${dim(`— ${bucket.label}`)}\n`);
+      process.stdout.write(`${dim(`─ ${bucket.label}`)}\n`);
     }
     process.stdout.write(`  ${formatRow(e, feedTitles, now)}\n`);
   }

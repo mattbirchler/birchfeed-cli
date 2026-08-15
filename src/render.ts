@@ -49,8 +49,8 @@ export function buildBody(state: ViewState, now: Date, cols: number): BodyLine[]
     const bucket = bucketFor(new Date(e.insertedAt), now);
     if (bucket.key !== run) {
       run = bucket.key;
-      const label = `— ${bucket.label} `;
-      const rule = '—'.repeat(Math.max(0, cols - stringWidth(label) - 1));
+      const label = `─ ${bucket.label} `;
+      const rule = '─'.repeat(Math.max(0, cols - stringWidth(label) - 1));
       lines.push({ text: dim(truncate(label + rule, cols)), entryIndex: null });
     }
     lines.push({ text: entryRow(state, e, i === state.selected, now, cols), entryIndex: i });

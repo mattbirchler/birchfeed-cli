@@ -17,3 +17,9 @@ export function saveErrorText(err: unknown): string {
   const code = err instanceof ApiError ? err.code : null;
   return (code !== null ? ERRORS[code] : undefined) ?? 'Could not save to Quick Reads.';
 }
+
+// For the caller that has to say it before there is anything to send: the q
+// key fires whether or not a key is connected, and has to say why nothing
+// happened. Same sentences the server's codes would earn, said locally.
+export const NOT_CONNECTED = ERRORS['not_connected']!;
+export const NOT_CONFIGURED = ERRORS['integrations_not_configured']!;

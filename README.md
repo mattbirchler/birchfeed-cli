@@ -64,10 +64,14 @@ Keys in the live stream:
 | `p` | Toggle the reading pane (article text beside the list) |
 | `Space` / `b` | Page the reading pane down / up |
 | `c` | Copy the link |
-| `s` | Save to Quick Reads |
+| `q` (or `s`) | Save to Quick Reads, same key as the web stream |
 | `g` | Jump to the top and let held articles in |
 | `r` | Refresh now |
-| `q` | Quit |
+| `Esc` (or `Ctrl-C`) | Quit |
+
+The save key checks your Quick Reads connection when the stream starts: with
+one connected it appears in the footer and saves instantly; without one it
+tells you to connect Quick Reads in Birchfeed Settings.
 
 New articles land one per second, newest on top, grouped under headings that
 say when they reached you. If you have scrolled down to read, arrivals wait

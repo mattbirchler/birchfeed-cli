@@ -10,7 +10,8 @@ import { createPacer, type Pacer } from './pace.ts';
 import { renderFrame, buildBody, lineIndexOfEntry, paneLineCount, MIN_PANE_COLS, type ViewState } from './render.ts';
 import { ALT_SCREEN_ON, ALT_SCREEN_OFF, HOME, CLEAR_LINE, CLEAR_BELOW } from './ansi.ts';
 import { openUrl, copyToClipboard } from './platform.ts';
-import { saveErrorText } from './quickreads.ts';
+import { saveErrorText, NOT_CONNECTED, NOT_CONFIGURED } from './quickreads.ts';
+import type { QuickReadsStatus } from './api.ts';
 
 // Faster than the web reader's 90s, because this view exists to feel current.
 // The feeds themselves are fetched on the server's own cadence, so this is the
@@ -42,6 +43,7 @@ export async function runLive(client: Client, flags: Flags): Promise<number> {
     notice: null,
     paneOpen: flags.pane,
     paneScroll: 0,
+    quickReadsConnected: null,
   };
   const folderId = flags.folder ?? undefined;
 
@@ -53,6 +55,9 @@ export async function runLive(client: Client, flags: Flags): Promise<number> {
   // `pending`, not just what is on screen.
   let knownNewest: string | null = null;
   let failures = 0;
+  // The startup answer from /v1/integrations/quickreads, or null if it never
+  // came. Read by the save key to explain itself without a network round trip.
+  let qrStatus: QuickReadsStatus | null = null;
   // Until the first navigation key, the selection follows the newest article,
   // which is what someone who is only watching wants highlighted.
   let interacted = false;
@@ -124,10 +129,15 @@ export async function runLive(client: Client, flags: Flags): Promise<number> {
   async function tick(): Promise<void> {
     try {
       if (knownNewest === null) {
-        const [health, page] = await Promise.all([
+        const [health, page, qr] = await Promise.all([
           client.feedHealth(),
           client.entries({ limit: STREAM_PAGE, folderId }),
+          // A failed status check must not keep the stream from starting; it
+          // resolves to "unknown" and the server settles it on the first save.
+          client.quickReadsStatus().catch(() => null),
         ]);
+        qrStatus = qr;
+        state.quickReadsConnected = qr === null ? null : qr.available && qr.connected;
         state.feedTitles = new Map(health.map((f) => [f.feedId, f.title]));
         state.hasFeeds = health.length > 0;
         knownNewest = newestId(page.items);
@@ -208,7 +218,9 @@ export async function runLive(client: Client, flags: Flags): Promise<number> {
 
     const onKey = (chunk: Buffer) => {
       const key = chunk.toString('utf8');
-      if (key === '\x03' || key === 'q') return teardown(0);
+      // A bare escape byte is the Esc key; sequences like arrows arrive as
+      // longer chunks and never match this.
+      if (key === '\x03' || key === '\x1b') return teardown(0);
       if (key === '\x1b[A' || key === 'k') return moveSelection(-1);
       if (key === '\x1b[B' || key === 'j') return moveSelection(1);
       if (key === 'g' || key === '\x1b[H') return catchUp();
@@ -240,7 +252,9 @@ export async function runLive(client: Client, flags: Flags): Promise<number> {
           ? 'Link copied.'
           : 'Sent to the terminal clipboard (install wl-clipboard or xclip to be sure).');
       }
-      if (key === 's') return saveSelected();
+      // q matches the web stream's save shortcut; s stays as the alias this
+      // CLI shipped with.
+      if (key === 'q' || key === 's') return saveSelected();
     };
 
     // Saves in flight, so a held-down s cannot send the same entry twice. The
@@ -249,6 +263,11 @@ export async function runLive(client: Client, flags: Flags): Promise<number> {
     const saveSelected = () => {
       const e = selectedEntry();
       if (!e) return;
+      // What the startup status check already knows, it says without a round
+      // trip. An unknown status lets the request through: the server answers
+      // with the same codes and the same sentences.
+      if (qrStatus !== null && !qrStatus.available) return notice(NOT_CONFIGURED);
+      if (qrStatus !== null && !qrStatus.connected) return notice(NOT_CONNECTED);
       if (state.savedIds.has(e.id)) return notice('Already saved to Quick Reads.');
       if (saving.has(e.id)) return;
       saving.add(e.id);

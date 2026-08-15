@@ -18,10 +18,18 @@ export class ApiError extends Error {
   }
 }
 
+export interface QuickReadsStatus {
+  // False when the server has integrations switched off entirely.
+  available: boolean;
+  connected: boolean;
+  account: string | null;
+}
+
 export interface Client {
   entries(params: { limit?: number; after?: string; folderId?: string }): Promise<EntriesPage>;
   newCount(since: string, folderId?: string): Promise<number>;
   feedHealth(): Promise<FeedHealthRow[]>;
+  quickReadsStatus(): Promise<QuickReadsStatus>;
   saveToQuickReads(entryId: string): Promise<QuickReadsSave>;
 }
 
@@ -78,6 +86,9 @@ export function createClient(serverUrl: string, token: string, fetchImpl: typeof
     },
     async feedHealth() {
       return request<FeedHealthRow[]>('GET', '/v1/feed-health');
+    },
+    async quickReadsStatus() {
+      return request<QuickReadsStatus>('GET', '/v1/integrations/quickreads');
     },
     async saveToQuickReads(entryId) {
       return request<QuickReadsSave>('POST', '/v1/integrations/quickreads/save', { entry_id: entryId });

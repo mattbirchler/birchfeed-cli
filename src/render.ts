@@ -36,6 +36,10 @@ export interface ViewState {
   paneOpen: boolean;
   // First visible pane line, reset whenever the selection changes.
   paneScroll: number;
+  // Whether this account has Quick Reads connected, from the status endpoint
+  // at startup. Null means the check has not answered (or failed), in which
+  // case the save key stays visible and the server has the final word.
+  quickReadsConnected: boolean | null;
 }
 
 export interface BodyLine {
@@ -139,9 +143,12 @@ export function renderFrame(state: ViewState, now: Date, cols: number, rows: num
   while (frame.length < rows - 1) frame.push('');
   frame.length = rows - 1;
 
+  // The save hint only earns its spot when saving can actually work; the key
+  // itself still answers when pressed, the way the web stream's q does.
+  const save = state.quickReadsConnected === false ? '' : 'q save · ';
   const hints = state.notice ?? (paneOn
-    ? '↑/↓ move · space/b read · ↵ open · c copy · s save · p close · g top · q quit'
-    : '↑/↓ move · ↵ open · c copy · s save · p pane · g top · r refresh · q quit');
+    ? `↑/↓ move · space/b read · ↵ open · ${save}c copy · p close · g top · esc quit`
+    : `↑/↓ move · ↵ open · ${save}c copy · p pane · g top · r refresh · esc quit`);
   frame.push(dim(` ${truncate(hints, cols - 1)}`));
   return frame;
 }

@@ -32,6 +32,7 @@ function view(items: Entry[], over: Partial<ViewState> = {}): ViewState {
     notice: null,
     paneOpen: false,
     paneScroll: 0,
+    quickReadsConnected: true,
     ...over,
   };
 }
@@ -66,7 +67,18 @@ test('a frame is exactly as tall as the terminal', () => {
   assert.equal(frame.length, 24);
   assert.ok(frame[0]!.includes('BIRCHFEED'));
   assert.ok(frame[0]!.includes('Updated just now'));
-  assert.ok(frame[23]!.includes('q quit'));
+  assert.ok(frame[23]!.includes('esc quit'));
+});
+
+test('the save hint follows the Quick Reads connection', () => {
+  const items = [entry('1', '2026-08-15T11:58:00Z')];
+  const connected = renderFrame(view(items, { quickReadsConnected: true }), NOW, 80, 24);
+  assert.ok(connected[23]!.includes('q save'));
+  const disconnected = renderFrame(view(items, { quickReadsConnected: false }), NOW, 80, 24);
+  assert.ok(!disconnected[23]!.includes('q save'));
+  // Unknown keeps the hint: the server has the final word on the first press.
+  const unknown = renderFrame(view(items, { quickReadsConnected: null }), NOW, 80, 24);
+  assert.ok(unknown[23]!.includes('q save'));
 });
 
 test('the pending pill and non-live statuses surface in the header', () => {
@@ -90,7 +102,7 @@ test('a notice replaces the hints until it clears', () => {
   const items = [entry('1', '2026-08-15T11:58:00Z')];
   const frame = renderFrame(view(items, { notice: 'Link copied' }), NOW, 80, 24);
   assert.ok(frame[23]!.includes('Link copied'));
-  assert.ok(!frame[23]!.includes('q quit'));
+  assert.ok(!frame[23]!.includes('esc quit'));
 });
 
 test('the pane splits the frame and shows the article text', () => {

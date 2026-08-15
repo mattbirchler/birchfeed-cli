@@ -29,6 +29,16 @@ test('new-count unwraps the count', async () => {
   assert.equal(await client.newCount('42'), 7);
 });
 
+test('the Quick Reads status endpoint round-trips', async () => {
+  const client = createClient('https://example.test', 'bf_x', fetchStub((url) => {
+    assert.ok(url.endsWith('/v1/integrations/quickreads'));
+    return Response.json({ available: true, connected: true, account: 'matt@example.test' });
+  }));
+  const status = await client.quickReadsStatus();
+  assert.equal(status.connected, true);
+  assert.equal(status.account, 'matt@example.test');
+});
+
 test('a 401 is an unauthorized ApiError', async () => {
   const client = createClient('https://example.test', 'bf_x', fetchStub(() =>
     Response.json({ error: 'unauthorized' }, { status: 401 })));

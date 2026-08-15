@@ -6,9 +6,9 @@ Leave it running in a corner of your screen (or a tmux pane) and watch
 headlines arrive.
 
 ```
- BIRCHFEED                                ● Updated just now
+ Birchfeed                                ● Updated just now
  ─ Just now ────────────────────────────────────────────────
- ▸ The Talk Show: 'A Kettle of Hawks'     Daring Fireball · 2h
+ ▸ Native app propaganda is working           Birchtree · 2h
  ─ 15 minutes ago ──────────────────────────────────────────
    Nintendo announces a thing                 The Verge · 40m
    A deep dive into HDR screenshots          Six Colors · 1h

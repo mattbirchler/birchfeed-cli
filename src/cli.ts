@@ -11,8 +11,8 @@ Usage:
 
 Stream options:
   --once             Print the current stream and exit
-  --json             Machine output: entry JSON (NDJSON with --follow)
-  --plain            One line per article, no screen control
+  --json             One JSON entry per line, then exit
+  --plain            One tab-separated line per article, then exit
   --folder <id>      Only articles from one folder (the id from the web
                      stream's ?folder= URL parameter)
   --server <url>     Birchfeed server (default: ${DEFAULT_SERVER})

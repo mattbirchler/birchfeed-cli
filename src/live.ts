@@ -10,6 +10,7 @@ import { createPacer, type Pacer } from './pace.ts';
 import { renderFrame, buildBody, lineIndexOfEntry, type ViewState } from './render.ts';
 import { ALT_SCREEN_ON, ALT_SCREEN_OFF, HOME, CLEAR_LINE, CLEAR_BELOW } from './ansi.ts';
 import { openUrl, copyToClipboard } from './platform.ts';
+import { saveErrorText } from './quickreads.ts';
 
 // Faster than the web reader's 90s, because this view exists to feel current.
 // The feeds themselves are fetched on the server's own cadence, so this is the
@@ -209,12 +210,31 @@ export async function runLive(client: Client, flags: Flags): Promise<number> {
           ? 'Link copied.'
           : 'Sent to the terminal clipboard (install wl-clipboard or xclip to be sure).');
       }
-      handleActionKey(key);
+      if (key === 's') return saveSelected();
     };
 
-    // The save key lands in the next milestone; recognized here so the switch
-    // has one home once it does.
-    const handleActionKey = (_key: string) => {};
+    // Saves in flight, so a held-down s cannot send the same entry twice. The
+    // id stays in savedIds on success, which is what seals the row.
+    const saving = new Set<string>();
+    const saveSelected = () => {
+      const e = selectedEntry();
+      if (!e) return;
+      if (state.savedIds.has(e.id)) return notice('Already saved to Quick Reads.');
+      if (saving.has(e.id)) return;
+      saving.add(e.id);
+      notice('Saving to Quick Reads…');
+      client.saveToQuickReads(e.id).then(
+        (result) => {
+          saving.delete(e.id);
+          state.savedIds.add(e.id);
+          notice(result.alreadySaved ? 'Already saved to Quick Reads.' : 'Saved to Quick Reads.');
+        },
+        (err) => {
+          saving.delete(e.id);
+          notice(saveErrorText(err));
+        },
+      );
+    };
 
     process.stdout.write(ALT_SCREEN_ON);
     process.stdin.setRawMode(true);

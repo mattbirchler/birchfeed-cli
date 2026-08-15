@@ -9,6 +9,7 @@ import { startPolling, type Poller } from './poll.ts';
 import { createPacer, type Pacer } from './pace.ts';
 import { renderFrame, buildBody, lineIndexOfEntry, type ViewState } from './render.ts';
 import { ALT_SCREEN_ON, ALT_SCREEN_OFF, HOME, CLEAR_LINE, CLEAR_BELOW } from './ansi.ts';
+import { openUrl, copyToClipboard } from './platform.ts';
 
 // Faster than the web reader's 90s, because this view exists to feel current.
 // The feeds themselves are fetched on the server's own cadence, so this is the
@@ -182,6 +183,8 @@ export async function runLive(client: Client, flags: Flags): Promise<number> {
       else { state.selected = state.items.length > 0 ? 0 : -1; paint(); }
     };
 
+    const selectedEntry = () => (state.selected >= 0 ? state.items[state.selected] : undefined);
+
     const onKey = (chunk: Buffer) => {
       const key = chunk.toString('utf8');
       if (key === '\x03' || key === 'q') return teardown(0);
@@ -189,11 +192,28 @@ export async function runLive(client: Client, flags: Flags): Promise<number> {
       if (key === '\x1b[B' || key === 'j') return moveSelection(1);
       if (key === 'g' || key === '\x1b[H') return catchUp();
       if (key === 'r') return poller?.tickNow();
+      if (key === '\r' || key === '\n') {
+        const e = selectedEntry();
+        if (!e) return;
+        if (e.url === null) return notice('This entry has no link.');
+        openUrl(e.url);
+        return notice('Opened in your browser.');
+      }
+      if (key === 'c') {
+        const e = selectedEntry();
+        if (!e) return;
+        if (e.url === null) return notice('This entry has no link.');
+        // OSC 52 has already gone out either way; only a confirming binary
+        // lets us claim success out loud.
+        return notice(copyToClipboard(e.url)
+          ? 'Link copied.'
+          : 'Sent to the terminal clipboard (install wl-clipboard or xclip to be sure).');
+      }
       handleActionKey(key);
     };
 
-    // Enter/copy/save land in later milestones; recognized here so the switch
-    // has one home once they do.
+    // The save key lands in the next milestone; recognized here so the switch
+    // has one home once it does.
     const handleActionKey = (_key: string) => {};
 
     process.stdout.write(ALT_SCREEN_ON);

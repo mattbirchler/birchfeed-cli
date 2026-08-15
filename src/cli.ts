@@ -1,7 +1,7 @@
 import { DEFAULT_SERVER, loadConfig, saveConfig, getToken, storeToken, normalizeServerUrl, configPath } from './config.ts';
 import { verifyToken, ApiError } from './api.ts';
 
-const HELP = `birchfeed — the Birchfeed News Stream in your terminal
+const HELP = `birchfeed: the Birchfeed News Stream in your terminal
 
 Usage:
   birchfeed [stream] [options]   Live stream (the default command)

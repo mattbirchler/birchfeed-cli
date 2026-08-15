@@ -5,7 +5,7 @@ class Birchfeed < Formula
   desc "The Birchfeed News Stream in your terminal"
   homepage "https://github.com/mattbirchler/birchfeed-cli"
   url "https://github.com/mattbirchler/birchfeed-cli/releases/download/v0.1.0/birchfeed-0.1.0.zip"
-  sha256 "REPLACE_ON_RELEASE"
+  sha256 "70512f35aa550c4f277ce1f515be81f21f176f1a0e0d9f399bad16bbeff7a3c4"
   license "MIT"
 
   # Runs TypeScript directly via Node's native type stripping, which needs 26.

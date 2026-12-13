@@ -8,4 +8,5 @@ pub mod pace;
 pub mod platform;
 pub mod poll;
 pub mod quickreads;
+pub mod render;
 pub mod types;

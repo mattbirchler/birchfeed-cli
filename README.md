@@ -25,10 +25,10 @@ With [Homebrew](https://brew.sh) (macOS or Linux):
 brew install mattbirchler/tap/birchfeed
 ```
 
-Or with npm (Node 26+):
+Or build it yourself with [Rust](https://rustup.rs):
 
 ```sh
-npm install -g @mattbirchler/birchfeed
+cargo install --git https://github.com/mattbirchler/birchfeed-cli
 ```
 
 ## Connect your account
@@ -95,11 +95,13 @@ dot tells the truth: green is live, yellow is reconnecting, red is offline.
 
 ## Development
 
-Plain TypeScript run natively by Node 26+, no dependencies, no build step.
+A single Rust crate. The poller and the arrival pacer run on a clock the
+caller passes in, so their tests never wait in real time.
 
 ```sh
-node --test test/*.test.ts
-node bin/birchfeed.ts help
+cargo test
+cargo run -- help
+cargo run --release -- --once
 ```
 
 ## License

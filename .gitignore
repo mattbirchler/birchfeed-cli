@@ -3,3 +3,6 @@ birchfeed-*.zip
 
 # Rust build output
 target/
+
+# Release output
+build/

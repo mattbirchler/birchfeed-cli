@@ -102,6 +102,14 @@ node --test test/*.test.ts
 node bin/birchfeed.ts help
 ```
 
+A Rust port lives in `rust/`. It's a single native binary with the same commands, flags, and output.
+
+```sh
+cd rust
+cargo test
+cargo run --release -- --once
+```
+
 ## License
 
 MIT

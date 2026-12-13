@@ -1,7 +1,11 @@
 pub mod ansi;
+pub mod api;
+pub mod config;
 pub mod format;
 pub mod html;
 pub mod model;
 pub mod pace;
+pub mod platform;
 pub mod poll;
+pub mod quickreads;
 pub mod types;

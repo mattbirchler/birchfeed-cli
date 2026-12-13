@@ -1,12 +1,15 @@
 pub mod ansi;
 pub mod api;
+pub mod cli;
 pub mod config;
 pub mod format;
 pub mod html;
+pub mod live;
 pub mod model;
 pub mod pace;
 pub mod platform;
 pub mod poll;
 pub mod quickreads;
 pub mod render;
+pub mod stream;
 pub mod types;

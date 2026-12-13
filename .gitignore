@@ -1,6 +1,5 @@
-node_modules/
 .DS_Store
 birchfeed-*.zip
 
-# Rust port build output
-rust/target/
+# Rust build output
+target/
